@@ -89,8 +89,17 @@ export default function Stage3D({ scene: kind = 'hero', index = 0, className = '
   useEffect(() => {
     const el = host.current
     if (!el) return
+    function fallback() {
+      const img = document.createElement("img")
+      img.src = kind === "tour" ? "/screens/"+SCREENS[indexRef.current]+".webp" : "/logo.svg"
+      img.alt = ""
+      img.className = "mx-auto w-full h-full object-contain rounded-2xl p-6"
+      el.appendChild(img)
+      return () => img.remove()
+    }
+    if(!window.WebGL2RenderingContext || !document.createElement("canvas").getContext("webgl2"))return fallback()
     let renderer
-    try { renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' }) } catch { return }
+    try { renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' }) } catch { return fallback() }
     const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
     renderer.outputColorSpace = THREE.SRGBColorSpace

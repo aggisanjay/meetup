@@ -2,7 +2,9 @@ import test from "node:test";
 import assert from "node:assert";
 import { io as Client } from "socket.io-client";
 import * as Y from "yjs";
-import { server } from "../server.js";
+process.env.NODE_ENV = "test";
+delete process.env.MEETING_AI_URL;
+const {server} = await import("../server.js");
 import { sql } from "../config/db.js";
 
 const TEST_PORT = 4123;
@@ -356,4 +358,33 @@ test("5. Private meeting rejects unauthorized room join", async () => {
     } finally {
         strangerClient.disconnect();
     }
+});
+test("Only confirmed membership can sync, then captions survive rejoin", async () => {
+    const id="recover_"+Date.now(), roomId="meeting_"+Date.now();
+    await ensureTestUser(id);
+    await sql`INSERT INTO meetings(meeting_id,title,host_id,status) VALUES (${roomId},'Rejoin',${id},'active')`;
+    const client=createTestClient(id,"Riley");
+    const emit=(name,data)=>client.timeout(4000).emitWithAck(name,data);
+    try {
+        await new Promise(resolve=>client.once("connect",resolve));
+        assert.equal((await emit("workspace:get-doc",{roomId})).code,"NOT_JOINED");
+        assert.equal((await emit("join-room",{roomId})).status,"ok");
+        assert.equal((await emit("workspace:get-doc",{roomId:"wrong"})).code,"NOT_JOINED");
+        assert.equal(await emit("caption",{roomId,text:"We agreed to review the draft."}),true);
+        client.disconnect();
+        await new Promise(resolve=>{client.once("connect",resolve);client.connect()});
+        assert.equal((await emit("workspace:get-doc",{roomId})).code,"NOT_JOINED");
+        assert.equal((await emit("join-room",{roomId})).status,"ok");
+        assert.equal((await emit("workspace:get-doc",{roomId})).status,"ok");
+        const result=await fetch(`http://localhost:${TEST_PORT}/api/meetings/${roomId}/recap`,{headers:{Authorization:`Bearer test:${id}:Riley`}});
+        assert.equal(result.status,200);
+        assert.equal((await result.json()).minutes.decisions[0],"We agreed to review the draft.");
+        const search = async uid => {
+            const res=await fetch(`http://localhost:${TEST_PORT}/api/meetings/history/search?q=draft`,{headers:{Authorization:`Bearer test:${uid}:Riley`}});
+            assert.equal(res.status,200);
+            return res.json();
+        };
+        assert.equal((await search(id)).rows[0].room,roomId);
+        assert.equal((await search("other-user")).rows.length,0);
+    } finally { client.disconnect() }
 });

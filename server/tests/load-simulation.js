@@ -130,13 +130,14 @@ async function runLoadTest() {
                         client.doc.off("update", handler);
 
                         const startAck = Date.now();
-                        await new Promise((resolve) => {
-                            client.socketClient.emit("workspace:update", {
+                        await new Promise((resolve, reject) => {
+                            client.socketClient.timeout(10000).emit("workspace:update", {
                                 roomId: room.roomId,
                                 docType: "notes",
                                 opId: `op_${room.roomId}_${cIdx}_${u}_${Date.now()}`,
                                 update: Buffer.from(updateBinary).toString("base64")
-                            }, (ack) => {
+                            }, (err, ack) => {
+                                if (err || ack?.status !== "ok") return reject(err || new Error("Update was not committed"));
                                 ackLatencies.push(Date.now() - startAck);
                                 resolve(ack);
                             });
