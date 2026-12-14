@@ -4,7 +4,7 @@ import { sql } from "../config/db.js";
 export const protect = async (req, res, next) => {
     // Check for test token in authorization header if test env
     const authHeader = req.headers.authorization;
-    if (authHeader && authHeader.startsWith("Bearer test:")) {
+    if (process.env.NODE_ENV === "test" && authHeader && authHeader.startsWith("Bearer test:")) {
         const parts = authHeader.replace("Bearer test:", "").split(":");
         const testUserId = parts[0];
         const testName = parts[1] || "Test User";
@@ -84,7 +84,7 @@ export async function authenticateSocketToken(token) {
     }
 
     // Support test tokens for integration tests
-    if (token.startsWith("test:")) {
+    if (process.env.NODE_ENV === "test" && token.startsWith("test:")) {
         const parts = token.replace("test:", "").split(":");
         const userId = parts[0];
         const name = parts[1] || "Test User";

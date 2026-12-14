@@ -1,3 +1,4 @@
+import intelligence from "./intelligence.js";
 import express from "express";
 import { protect } from "../middleware/auth.js";
 import {
@@ -19,6 +20,7 @@ import {
 
 const meetingRouter = express.Router();
 
+meetingRouter.use(intelligence);
 meetingRouter.post("/", protect, createMeeting);
 meetingRouter.get("/stats", protect, getMeetingStats);
 meetingRouter.get("/sessions", protect, getUserSessions);
