@@ -136,6 +136,16 @@ export async function initDB() {
         `;
 
         // Create indexes for performance
+        await sql`CREATE TABLE IF NOT EXISTS meeting_captions(
+            id BIGSERIAL PRIMARY KEY, meeting_id INT NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,
+            speaker TEXT NOT NULL, text TEXT NOT NULL, at TIMESTAMPTZ NOT NULL DEFAULT NOW())`;
+        await sql`CREATE INDEX IF NOT EXISTS captions_search ON meeting_captions USING GIN (to_tsvector('english',text))`;
+        await sql`CREATE INDEX IF NOT EXISTS chat_search ON meeting_messages USING GIN (to_tsvector('english',text))`;
+        await sql`CREATE OR REPLACE VIEW meeting_lines AS
+          SELECT meeting_id, 'voice-'||id AS ref, speaker, text, at, 'Speech' AS source FROM meeting_captions
+          UNION ALL SELECT meeting_id, 'chat-'||id, sender_name, text, timestamp, 'Chat' FROM meeting_messages`;
+        await sql`CREATE TABLE IF NOT EXISTS meeting_recaps(
+          meeting_id INT PRIMARY KEY REFERENCES meetings(id) ON DELETE CASCADE, line_count INT, minutes JSONB NOT NULL)`;
         await sql`CREATE INDEX IF NOT EXISTS idx_workspace_updates_lookup ON workspace_updates(meeting_id, doc_type, id ASC);`;
         await sql`CREATE INDEX IF NOT EXISTS idx_workspace_updates_op_id ON workspace_updates(op_id);`;
         await sql`CREATE INDEX IF NOT EXISTS idx_workspace_snapshots_lookup ON workspace_snapshots(meeting_id, doc_type, version_number DESC);`;

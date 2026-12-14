@@ -11,7 +11,8 @@ import { useWorkspace } from '../hooks/useWorkspace';
 import toast from 'react-hot-toast';
 import { useAuth, useUser } from '@clerk/react';
 import api from '../config/api';
-import { connectSocketWithAuth } from '../config/socket';
+import Captions from "../components/Captions";
+import { socket, connectSocketWithAuth } from '../config/socket';
 import Loader from '../components/Loader';
 import { CrownIcon, ShieldIcon, Maximize2Icon, Minimize2Icon } from 'lucide-react';
 
@@ -82,12 +83,13 @@ const MeetingRoom = () => {
 
         return () => {
             isMounted = false;
+            socket.disconnect();
         };
     }, [meetingId, navigate, getToken]);
 
     const handleMeetingEnded = useCallback(() => {
-        navigate('/dashboard');
-    }, [navigate]);
+        navigate('/sessions?room='+encodeURIComponent(meetingId));
+    }, [navigate, meetingId]);
 
     // Verified Host and Permissions
     const hostId = meeting?.host?.id || meeting?.host;
@@ -102,7 +104,7 @@ const MeetingRoom = () => {
         audioEnabled,
         videoEnabled,
         mediaError,
-        toggleAudio,
+        joined, sharing, toggleShare, toggleAudio,
         toggleVideo,
         endMeeting
     } = useWebRTC(meetingId, userdata, handleMeetingEnded, Boolean(meeting));
@@ -114,20 +116,18 @@ const MeetingRoom = () => {
         unreadCount,
         isChatOpen,
         toggleChat
-    } = useChat(meetingId, userdata, token);
+    } = useChat(joined ? meetingId : null, userdata, token);
 
     // 4. Initialize Real-Time Collaborative Workspace
     const workspace = useWorkspace(meetingId, userdata, canEdit, token);
 
     const handleLeave = () => {
-        toast("You left the meeting");
-        navigate("/dashboard");
+        handleMeetingEnded();
     };
 
     const handleEndMeeting = () => {
         endMeeting();
-        toast("Meeting ended for all participants");
-        navigate("/dashboard");
+
     };
 
     if (loadingMeeting) {
@@ -140,11 +140,11 @@ const MeetingRoom = () => {
             <div aria-hidden className="pointer-events-none fixed inset-0 -z-10 bg-[radial-gradient(ellipse_at_85%_0%,rgba(165,180,252,0.30),transparent_50%),radial-gradient(ellipse_at_0%_100%,rgba(167,243,208,0.22),transparent_50%)]" />
 
             {/* Top Bar with Verified Meeting Title & Real Host */}
-            <header className="w-full bg-white/80 backdrop-blur-xl px-4 sm:px-6 py-2.5 border-b border-line flex items-center justify-between z-30 shadow-xs">
+            <header className="w-full bg-white/80 backdrop-blur-xl px-4 sm:px-6 py-2.5 border-b border-line flex flex-wrap gap-2 items-center justify-between z-30 shadow-xs">
                 <div className="flex items-center gap-3">
                     <div className="flex items-center gap-2">
                         <span className="size-2.5 rounded-full bg-emerald-500 animate-pulse ring-4 ring-emerald-500/20" />
-                        <h2 className="text-sm sm:text-base font-semibold text-ink font-display tracking-tight flex items-center gap-2">
+                        <h2 className="max-w-40 truncate text-sm sm:text-base font-semibold text-ink font-display tracking-tight">
                             {meeting?.title || "Collaborative Meeting"}
                         </h2>
                     </div>
@@ -167,6 +167,8 @@ const MeetingRoom = () => {
                 </div>
 
                 <div className="flex items-center gap-2">
+                    <Captions roomId={meetingId} active={joined && audioEnabled} />
+                    <button className="text-xs bg-indigo-600 text-white px-3 py-2 rounded-xl" onClick={toggleShare} disabled={!joined}>{sharing ? "Stop sharing" : joined ? "Share screen" : "Connecting…"}</button>
                     {mediaError && (
                         <span className="text-xs text-amber-700 hidden lg:inline-block bg-amber-50 border border-amber-200 px-2.5 py-1 rounded-full font-medium">
                             ⚠️ {mediaError}

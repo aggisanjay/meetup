@@ -1,10 +1,11 @@
 import React, { useState } from 'react'
 import { XIcon } from 'lucide-react'
+import Recap from "../Recap";
 import SessionChatTab from './SessionChatTab';
 import SessionParticipantsTab from './SessionParticipantsTab';
 
 const SessionDetailModal = ({ session, onClose }) => {
-    const [activeTab, setActiveTab] = useState("chat");
+    const [activeTab, setActiveTab] = useState("recap");
 
     if (!session) return null;
 
@@ -44,7 +45,8 @@ const SessionDetailModal = ({ session, onClose }) => {
 
                 {/* Tabs Title */}
                 <div className="flex border-b border-line px-6 bg-slate-50/40">
-                    <button
+                    <button onClick={()=>setActiveTab("recap")} className="p-3 text-sm font-semibold text-indigo-600">Minutes</button>
+                        <button
                         onClick={() => setActiveTab("chat")}
                         className={`py-3 px-4 font-semibold text-sm border-b-2 cursor-pointer transition-all ${
                             activeTab === "chat"
@@ -69,7 +71,7 @@ const SessionDetailModal = ({ session, onClose }) => {
 
                 {/* Tab Content */}
                 <div className="flex-1 p-6 overflow-y-auto min-h-75 bg-canvas/30">
-                    {activeTab === 'chat' ? (
+                    {activeTab === 'recap' ? <Recap room={session.meetingId} embedded /> : activeTab === 'chat' ? (
                         <SessionChatTab messages={session.messages} />
                     ) : (
                         <SessionParticipantsTab participants={session.participants} host={session.host} />

@@ -17,7 +17,12 @@ export const socket = io(SOCKET_URL, {
  */
 export const connectSocketWithAuth = (token) => {
     if (token) {
-        socket.auth = { token };
+        socket.auth = async (done) => {
+            try {
+                const session = window.Clerk?.session;
+                done({ token: session ? await session.getToken() : token });
+            } catch { done({}); }
+        };
     }
     if (!socket.connected) {
         socket.connect();
