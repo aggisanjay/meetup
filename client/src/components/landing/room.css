@@ -1,0 +1,281 @@
+.room-hero {
+  background:
+    radial-gradient(ellipse 48% 75% at 82% 52%, #dcd9ff 2%, transparent 85%),
+    radial-gradient(ellipse 34% 44% at 69% 86%, #cdf9ed, transparent),
+    linear-gradient(120deg, #fffeff, #f4f5ff);
+  overflow: hidden;
+  isolation: isolate;
+  position: relative;
+}
+.room-hero:before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background-image: radial-gradient(#776ac142 1px, transparent 1.25px);
+  background-size: 22px 22px;
+  mask-image: linear-gradient(90deg, transparent 35%, #000);
+}
+.meet-intro {
+  margin: auto;
+  max-width: 1390px;
+  min-height: min(95svh, 1000px);
+  padding: 118px 5% 52px;
+  display: grid;
+  grid-template-columns: 48% 52%;
+  align-items: center;
+}
+.meet-copy {
+  position: relative;
+  z-index: 1;
+  color: #1b1939;
+}
+.meet-copy h1 {
+  font-family: var(--font-display);
+  font-size: clamp(44px, 5.6vw, 84px);
+  font-weight: 650;
+  letter-spacing: -0.062em;
+  line-height: 1.04;
+  margin: 26px 0;
+}
+.meet-copy em {
+  font-style: normal;
+  color: #5641db;
+}
+.meet-copy p {
+  max-width: 418px;
+  font-size: 18px;
+  line-height: 1.6;
+  color: #565572;
+  margin-bottom: 32px;
+}
+.meet-copy small {
+  display: block;
+  color: #625f7a;
+  margin-top: 24px;
+}
+.meet-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  color: #4c409f;
+  background: white;
+  border: 1px solid #e2deff;
+  border-radius: 40px;
+  padding: 7px 15px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.meet-tag i,
+.mb-title i {
+  display: inline-block;
+  width: 9px;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: #19b891;
+  box-shadow: 0 0 0 4px #d7f8f0;
+}
+.meet-scene {
+  width: 100%;
+  aspect-ratio: 1;
+  perspective: 1100px;
+  position: relative;
+  container-type: inline-size;
+}
+.meet-plane {
+  position: absolute;
+  inset: 0;
+  transform-style: preserve-3d;
+  transform: rotateX(calc(12deg + var(--rx, 0deg)))
+    rotateY(calc(-14deg + var(--ry, 0deg))) rotateZ(5deg);
+  transition: transform 0.5s ease-out;
+  will-change: transform;
+}
+.meet-board {
+  position: absolute;
+  inset: 18% 8% 17%;
+  border-radius: 5cqw;
+  background: #fff;
+  padding: 3cqw;
+  box-shadow:
+    0 1.3cqw 0 #c7c3fc,
+    0 5cqw 10cqw #35228640,
+    0 1cqw 2cqw #3522861a;
+}
+.mb-title,
+.mb-title span,
+.mb-tools,
+.mb-signal,
+.mb-note div {
+  display: flex;
+  align-items: center;
+  gap: 2cqw;
+}
+.mb-title {
+  justify-content: space-between;
+  font-size: 3.3cqw;
+  font-weight: 650;
+  color: #15153b;
+  padding: 1cqw 1cqw 3cqw;
+}
+.mb-title svg {
+  width: 5cqw;
+  height: 4cqw;
+}
+.mb-people {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 2cqw;
+}
+.mb-people > div {
+  position: relative;
+  border-radius: 3cqw;
+  background: #bceee2;
+  overflow: hidden;
+}
+.mb-people > div + div {
+  background: #ffc999;
+}
+.mb-people b {
+  position: absolute;
+  bottom: 2cqw;
+  left: 2cqw;
+  font-size: 2cqw;
+  background: #161835a8;
+  border-radius: 1.2cqw;
+  padding: 0.5cqw 1.5cqw;
+  color: white;
+}
+.mb-tools {
+  justify-content: center;
+  padding-top: 3cqw;
+}
+.mb-tools span {
+  padding: 2cqw;
+  background: #f0effb;
+  border-radius: 100%;
+  color: #29215e;
+}
+.mb-tools span:last-child {
+  color: white;
+  background: #fe646b;
+}
+.mb-tools svg {
+  width: 3.5cqw;
+  height: 3.5cqw;
+}
+.mb-signal,
+.mb-note,
+.mb-code {
+  position: absolute;
+  color: #242051;
+  border-radius: 3cqw;
+  box-shadow: 0 2cqw 4cqw #36236b29;
+  transform: translateZ(8cqw);
+  animation: roomFloat 6s ease-in-out infinite;
+}
+.mb-signal {
+  background: #231957;
+  top: 9%;
+  right: 4%;
+  padding: 2.5cqw 4cqw;
+  color: white;
+  font-size: 2.6cqw;
+  font-weight: 600;
+}
+.mb-signal svg {
+  color: #77f0c7;
+  width: 5cqw;
+  height: 5cqw;
+}
+.mb-note {
+  background: linear-gradient(150deg, #fff8c0, #ffdf82);
+  padding: 3.5cqw;
+  bottom: 6%;
+  left: 2%;
+  font-size: 2.4cqw;
+  font-weight: 540;
+  animation-delay: -2s;
+  rotate: -9deg;
+}
+.mb-note small {
+  font-size: 3.2cqw;
+  font-weight: 700;
+}
+.mb-note div {
+  margin-top: 1.2cqw;
+  gap: 1cqw;
+}
+.mb-note svg {
+  width: 3.1cqw;
+  height: 3.1cqw;
+}
+.mb-pointer {
+  position: absolute;
+  top: 55%;
+  left: 67%;
+  animation: roomPoint 7s ease-in-out infinite;
+  transform: translateZ(10cqw);
+}
+.mb-pointer svg {
+  width: 6cqw;
+  height: 6cqw;
+}
+.mb-pointer span {
+  background: #5c42de;
+  display: block;
+  color: white;
+  border-radius: 2cqw;
+  padding: 0.6cqw 2cqw;
+  margin-left: 4.5cqw;
+  font-size: 2.6cqw;
+}
+.mb-code {
+  right: 3%;
+  bottom: 12%;
+  background: linear-gradient(150deg, #ae87ff, #4834cd);
+  color: white;
+  font: 6cqw/1 monospace;
+  padding: 4cqw 2cqw;
+  box-shadow:
+    0 1cqw #392995,
+    0 3cqw 4cqw #281f9a44;
+  animation-delay: -4s;
+  rotate: 9deg;
+}
+@keyframes roomFloat {
+  50% {
+    transform: translate3d(0, -2.8cqw, 11cqw);
+  }
+}
+@keyframes roomPoint {
+  50% {
+    transform: translate3d(-14cqw, -6cqw, 10cqw);
+  }
+}
+@media (max-width: 860px) {
+  .meet-intro {
+    grid-template-columns: 1fr;
+    padding: 124px 6% 30px;
+  }
+  .meet-copy h1 {
+    font-size: clamp(43px, 10.5vw, 76px);
+  }
+  .meet-scene {
+    max-width: 540px;
+    margin: auto;
+  }
+  .meet-copy p {
+    font-size: 16px;
+  }
+  .meet-copy a,
+  .meet-copy button {
+    font-size: 14px;
+    padding: 0 18px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .meet-plane * {
+    animation: none;
+  }
+}

@@ -25,6 +25,10 @@ export const useWebRTC = (roomId, user, onMeetingEnded, enabled = true) => {
     const [videoEnabled, setVideoEnabled] = useState(true);
     const [mediaError, setMediaError] = useState(null);
 
+    const [joined, setJoined] = useState(false);
+    const [sharing, setSharing] = useState(false);
+    const display = useRef(null);
+    const sfu = useRef(null);
     const peersRef = useRef(new Map()); // socketId -> RTCPeerConnection
     const iceCandidatesQueueRef = useRef(new Map()); // socketId -> Array<candidate>
     const localStreamRef = useRef(null);
@@ -37,16 +41,14 @@ export const useWebRTC = (roomId, user, onMeetingEnded, enabled = true) => {
                 video: true,
                 audio: true,
             });
-            localStreamRef.current = stream;
-            setLocalStream(stream);
+
             return stream;
         } catch (error) {
             console.warn("Camera/Mic access error, trying audio-only fallback:", error.message);
             // Fallback: try audio only
             try {
                 const audioStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-                localStreamRef.current = audioStream;
-                setLocalStream(audioStream);
+
                 setVideoEnabled(false);
                 setMediaError("Camera unavailable. Audio only enabled.");
                 toast("Camera unavailable. Joined with audio only.", { icon: "🎤" });
@@ -91,7 +93,7 @@ export const useWebRTC = (roomId, user, onMeetingEnded, enabled = true) => {
         // Add local tracks to peer connection
         if (localStreamRef.current) {
             localStreamRef.current.getTracks().forEach((track) => {
-                peer.addTrack(track, localStreamRef.current);
+                peer.addTrack(track.kind === "video" && display.current || track, localStreamRef.current);
             });
         }
 
@@ -143,18 +145,55 @@ export const useWebRTC = (roomId, user, onMeetingEnded, enabled = true) => {
 
         let isMounted = true;
 
+        let timer;
+        const useSFU = import.meta.env.VITE_MEDIA_MODE === "livekit";
+        const reset = () => {
+            clearTimeout(timer);
+            peersRef.current.forEach(p=>p.close());
+            peersRef.current.clear();
+            iceCandidatesQueueRef.current.clear();
+            if (!useSFU) setRemoteUsers([]);
+            setJoined(false);
+        };
+        const reconnect = () => {
+            if (isMounted && !socket.active) {
+                setMediaError("Reconnecting to your meeting…");
+                clearTimeout(timer);
+                timer = setTimeout(()=>{if(isMounted)socket.connect()},4000);
+            }
+        };
+        const join = () => {
+            if (!socket.connected || !isMounted) return;
+            const stream = localStreamRef.current;
+            socket.emit("join-room", {roomId, audioEnabled:!!stream?.getAudioTracks()[0]?.enabled,
+                videoEnabled:!!stream?.getVideoTracks()[0]?.enabled});
+            clearTimeout(timer);
+            timer = setTimeout(() => {if(isMounted) socket.disconnect().connect()}, 20000);
+        };
+        const confirm = async info => {
+            if (info.roomId !== roomId || info.user?.socketId !== socket.id) return;
+            clearTimeout(timer);
+            setJoined(true);
+            setMediaError(value=>value==="Reconnecting to your meeting…" ? null : value);
+            if (!useSFU || sfu.current) return;
+            try {
+                const {connectMedia} = await import("./livekit");
+                const room = await connectMedia(roomId,localStreamRef.current, users => {
+                    if (isMounted) setRemoteUsers(users);
+                });
+                if (isMounted) sfu.current = room;
+                else room.disconnect();
+            } catch { if (isMounted) setMediaError("Media server unavailable. Rejoin to retry."); }
+        };
         const startSession = async () => {
-            await initLocalStream();
+            const stream = await initLocalStream();
+            if (!isMounted) {
+                stream?.getTracks().forEach(t=>t.stop());
+                return;
+            }
 
-            if (!isMounted) return;
-
-            // Emit join room (auth is already attached to socket handshake)
-            socket.emit("join-room", {
-                roomId,
-                audioEnabled: true,
-                videoEnabled: true,
-            });
-
+            localStreamRef.current = stream;
+            setLocalStream(stream);
             // 1. Receive all existing users in room
             const handleAllUsers = (existingUsers) => {
                 existingUsers.forEach((existingUser) => {
@@ -262,6 +301,15 @@ export const useWebRTC = (roomId, user, onMeetingEnded, enabled = true) => {
                 }
             };
 
+            socket.on("connect", join);
+            socket.on("connect_error", reconnect);
+            socket.io.on("reconnect_failed", reconnect);
+            socket.on("disconnect", reset);
+            socket.on("room-joined", confirm);
+            socket.on("meeting-error", handleMeetingEndedMsg);
+            socket.on("meeting-ended", handleMeetingEndedMsg);
+            join();
+            if (useSFU) return;
             socket.on("all-users", handleAllUsers);
             socket.on("user-joined", handleUserJoined);
             socket.on("offer", handleOffer);
@@ -270,7 +318,6 @@ export const useWebRTC = (roomId, user, onMeetingEnded, enabled = true) => {
             socket.on("user-toggled-audio", handleUserToggledAudio);
             socket.on("user-toggled-video", handleUserToggledVideo);
             socket.on("user-left", handleUserLeft);
-            socket.on("meeting-ended", handleMeetingEndedMsg);
         };
 
         startSession();
@@ -278,6 +325,17 @@ export const useWebRTC = (roomId, user, onMeetingEnded, enabled = true) => {
         // Cleanup on unmount
         return () => {
             isMounted = false;
+            clearTimeout(timer);
+            socket.off("connect",join);
+            socket.off("connect_error",reconnect);
+            socket.io.off("reconnect_failed",reconnect);
+            socket.off("disconnect",reset);
+            socket.off("room-joined",confirm);
+            socket.off("meeting-error");
+            display.current?.stop();
+            display.current = null;
+            sfu.current?.disconnect();
+            sfu.current = null;
 
             if (localStreamRef.current) {
                 localStreamRef.current.getTracks().forEach((track) => track.stop());
@@ -298,6 +356,29 @@ export const useWebRTC = (roomId, user, onMeetingEnded, enabled = true) => {
             socket.off("meeting-ended");
         };
     }, [roomId, user?.id, enabled, createPeerConnection, drainIceQueue, initLocalStream, onMeetingEnded]);
+
+    const toggleShare = async () => {
+        try {
+            const camera = localStreamRef.current?.getVideoTracks()[0];
+            if (!camera) return toast.error("Enable a camera track before sharing.");
+            const prev = display.current;
+            const track = prev ? null : (await navigator.mediaDevices.getDisplayMedia({video:true})).getVideoTracks()[0];
+            if (track) track.onended = () => { if (display.current === track) toggleShare(); };
+            display.current = track;
+            const next = track || camera;
+            try {
+                await Promise.all([...peersRef.current.values()].map(p=>p.getSenders().find(s=>s.track?.kind==="video")?.replaceTrack(next)));
+                await sfu.current?.switchVideo(next);
+            } catch (err) {
+                track?.stop();
+                display.current = prev;
+                throw err;
+            }
+            prev?.stop();
+            setSharing(!!track);
+            socket.emit("toggle-video",{roomId,videoEnabled:!!track || camera.enabled});
+        } catch { toast.error("Screen sharing stopped or unavailable."); }
+    };
 
     // Toggle local mic
     const toggleAudio = () => {
@@ -333,10 +414,11 @@ export const useWebRTC = (roomId, user, onMeetingEnded, enabled = true) => {
     }, [roomId]);
 
     return {
-        localStream,
+        joined, sharing, toggleShare,
+        localStream: sharing && display.current ? new MediaStream([display.current]) : localStream,
         remoteUsers,
         audioEnabled,
-        videoEnabled,
+        videoEnabled: sharing || videoEnabled,
         mediaError,
         toggleAudio,
         toggleVideo,
