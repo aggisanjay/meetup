@@ -49,7 +49,13 @@ export function calculatePercentiles(latencies) {
 /**
  * Get or load a Y.Doc for a room and docType from PostgreSQL
  */
-export async function getOrLoadDoc(meetingId, docType) {
+const loading = new Map();
+export function getOrLoadDoc(meetingId, docType) {
+    const key = meetingId + ":" + docType;
+    if (!loading.has(key)) loading.set(key, load(meetingId, docType).finally(() => loading.delete(key)));
+    return loading.get(key);
+}
+async function load(meetingId, docType) {
     const cacheKey = `${meetingId}:${docType}`;
     if (docCache.has(cacheKey)) {
         return docCache.get(cacheKey);
@@ -101,113 +107,86 @@ export async function getOrLoadDoc(meetingId, docType) {
 /**
  * Handle incoming CRDT update from client
  */
-export async function applyAndPersistUpdate({ meetingId, roomId, docType, updateBase64, opId, actorId, actorName }) {
-    // 1. Deduplication check
-    if (opId) {
-        if (seenOpIds.has(opId)) {
-            metrics.duplicateUpdatesRejected++;
-            return { duplicate: true };
-        }
-        seenOpIds.add(opId);
-        if (seenOpIds.size > MAX_SEEN_OPS) {
-            const firstItem = seenOpIds.values().next().value;
-            seenOpIds.delete(firstItem);
-        }
+const pendingWrites = new Map();
+const counts = new Map();
+const compacting = new Set();
+
+export async function applyAndPersistUpdate(params) {
+    const {meetingId, docType, actorId, opId} = params;
+    const key = JSON.stringify([meetingId, docType, actorId, opId]);
+    if (!opId) return persist(params);
+    if (pendingWrites.has(key)) await pendingWrites.get(key);
+    if (seenOpIds.has(key)) {
+        metrics.duplicateUpdatesRejected++;
+        return {duplicate:true};
     }
-
-    metrics.totalUpdatesReceived++;
-    const updateBinary = new Uint8Array(Buffer.from(updateBase64, "base64"));
-
-    // 2. Apply to in-memory Y.Doc
-    const doc = await getOrLoadDoc(meetingId, docType);
-    Y.applyUpdate(doc, updateBinary);
-
-    // 3. Persist to PostgreSQL
-    const startPersist = Date.now();
+    const write = persist(params);
+    pendingWrites.set(key, write);
     try {
-        await sql`
-            INSERT INTO workspace_updates (meeting_id, doc_type, update_data, op_id, actor_id, actor_name, created_at)
-            VALUES (${meetingId}, ${docType}, ${updateBase64}, ${opId || null}, ${actorId || null}, ${actorName || "Anonymous"}, NOW())
-        `;
-        metrics.totalUpdatesPersisted++;
-        recordLatency(metrics.receiveToPersistLatencies, Date.now() - startPersist);
+        const result = await write;
+        seenOpIds.add(key);
+        if (seenOpIds.size > MAX_SEEN_OPS) seenOpIds.delete(seenOpIds.values().next().value);
+        return result;
+    } finally {
+        pendingWrites.delete(key);
+    }
+}
 
-        // Update workspace metadata last_saved_at
+async function persist({meetingId, docType, updateBase64, opId, actorId, actorName}) {
+    metrics.totalUpdatesReceived++;
+    const binary = new Uint8Array(Buffer.from(updateBase64, "base64"));
+    Y.decodeUpdate(binary);
+    const doc = await getOrLoadDoc(meetingId, docType);
+    const start = Date.now();
+    try {
+        // One round trip. Do not ACK or expose changes until the write commits.
         await sql`
+            WITH saved AS (
+              INSERT INTO workspace_updates (meeting_id, doc_type, update_data, op_id, actor_id, actor_name, created_at)
+              VALUES (${meetingId}, ${docType}, ${updateBase64}, ${opId || null}, ${actorId || null}, ${actorName || "Anonymous"}, NOW())
+              RETURNING meeting_id, doc_type
+            )
             INSERT INTO workspace_metadata (meeting_id, active_tool, last_saved_at, updated_at)
-            VALUES (${meetingId}, ${docType}, NOW(), NOW())
-            ON CONFLICT (meeting_id) DO UPDATE
-            SET last_saved_at = NOW(), updated_at = NOW()
+            SELECT meeting_id, doc_type, NOW(), NOW() FROM saved
+            ON CONFLICT (meeting_id) DO UPDATE SET last_saved_at = NOW(), updated_at = NOW()
+            WHERE workspace_metadata.last_saved_at IS NULL OR workspace_metadata.last_saved_at < NOW() - interval '1 second'
         `;
-
-        // Check if we should trigger compaction / snapshot
-        checkAndTriggerSnapshot(meetingId, docType, doc).catch(e => {
-            console.error("[Workspace] Snapshot trigger error:", e);
-        });
-
-        return { success: true };
-    } catch (err) {
+        Y.applyUpdate(doc, binary);
+        metrics.totalUpdatesPersisted++;
+        recordLatency(metrics.receiveToPersistLatencies, Date.now() - start);
+        const key = meetingId + ":" + docType;
+        counts.set(key,(counts.get(key)||0)+1);
+        if (counts.get(key) >= 50 && !compacting.has(key) && !doc.store.pendingStructs && !doc.store.pendingDs) {
+            counts.delete(key);
+            compacting.add(key);
+            createSnapshot(meetingId, docType, doc).catch(() => console.error("Snapshot deferred")).finally(()=>compacting.delete(key));
+        }
+        return {success:true};
+    } catch (error) {
         metrics.persistenceFailures++;
-        console.error("[Workspace] Persistence error:", err);
-        throw err;
+        throw error;
     }
 }
 
-/**
- * Compact updates into a snapshot if updates threshold reached (e.g. 50 updates)
- */
-async function checkAndTriggerSnapshot(meetingId, docType, doc) {
-    const countResult = await sql`
-        SELECT COUNT(*) as count FROM workspace_updates
-        WHERE meeting_id = ${meetingId} AND doc_type = ${docType}
-    `;
-    const count = parseInt(countResult[0]?.count || "0", 10);
-    if (count >= 50) {
-        await createSnapshot(meetingId, docType, doc);
-    }
-}
-
-/**
- * Create a new snapshot of current document state and compact old updates
- */
+// Merge exactly the persisted rows covered by this snapshot. A later edit must survive compaction.
 export async function createSnapshot(meetingId, docType, doc, createdBy = null) {
     const currentDoc = doc || await getOrLoadDoc(meetingId, docType);
-    const stateBinary = Y.encodeStateAsUpdate(currentDoc);
-    const snapshotBase64 = Buffer.from(stateBinary).toString("base64");
-
-    // Extract text content for preview if applicable
-    let textContent = "";
-    if (docType === "notes" || docType === "code") {
-        textContent = currentDoc.getText("monaco")?.toString() || currentDoc.getText("content")?.toString() || "";
-    }
-
-    const latestVer = await sql`
-        SELECT MAX(version_number) as max_ver FROM workspace_snapshots
-        WHERE meeting_id = ${meetingId} AND doc_type = ${docType}
+    const rows = await sql`SELECT id, update_data FROM workspace_updates WHERE meeting_id=${meetingId} AND doc_type=${docType} ORDER BY id`;
+    const updates = rows.map(row=>Buffer.from(row.update_data,"base64"));
+    const snapshotBase64 = Buffer.from(Y.mergeUpdates([Y.encodeStateAsUpdate(currentDoc), ...updates])).toString("base64");
+    const preview = currentDoc.getText("monaco").toString() || currentDoc.getText("content").toString();
+    const [saved] = await sql`
+        WITH saved AS (
+            INSERT INTO workspace_snapshots (meeting_id, doc_type, snapshot_data, text_content, version_number, created_by, created_at)
+            SELECT ${meetingId}, ${docType}, ${snapshotBase64}, ${preview}, COALESCE(MAX(version_number),0)+1, ${createdBy}, NOW()
+            FROM workspace_snapshots WHERE meeting_id=${meetingId} AND doc_type=${docType}
+            RETURNING version_number
+        ), compacted AS (
+            DELETE FROM workspace_updates WHERE meeting_id=${meetingId} AND doc_type=${docType}
+              AND id=ANY(${rows.map(row=>row.id)}::int[])
+        ) SELECT version_number FROM saved
     `;
-    const nextVer = (parseInt(latestVer[0]?.max_ver || "0", 10)) + 1;
-
-    // Get max update id currently in DB before inserting snapshot
-    const maxUpdateResult = await sql`
-        SELECT MAX(id) as max_id FROM workspace_updates
-        WHERE meeting_id = ${meetingId} AND doc_type = ${docType}
-    `;
-    const maxUpdateId = maxUpdateResult[0]?.max_id;
-
-    await sql`
-        INSERT INTO workspace_snapshots (meeting_id, doc_type, snapshot_data, text_content, version_number, created_by, created_at)
-        VALUES (${meetingId}, ${docType}, ${snapshotBase64}, ${textContent}, ${nextVer}, ${createdBy}, NOW())
-    `;
-
-    // Safely delete older updates up to maxUpdateId
-    if (maxUpdateId) {
-        await sql`
-            DELETE FROM workspace_updates
-            WHERE meeting_id = ${meetingId} AND doc_type = ${docType} AND id <= ${maxUpdateId}
-        `;
-    }
-
-    return { versionNumber: nextVer };
+    return {versionNumber:saved.version_number};
 }
 
 /**
@@ -299,6 +278,7 @@ export function removeRoomFromCache(meetingId) {
     for (const key of docCache.keys()) {
         if (key.startsWith(`${meetingId}:`)) {
             docCache.delete(key);
+            counts.delete(key);
         }
     }
 }

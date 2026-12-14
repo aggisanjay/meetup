@@ -79,6 +79,9 @@ export function setupSocketIO(io) {
             return true;
         };
 
+        const joined = room => !!room && currentRoomId === room && rooms.get(room)?.has(socket.id);
+        const validDoc = type => ["code", "notes", "whiteboard"].includes(type);
+        let joining = false;
         // User joins a meeting room
         socket.on("join-room", async ({ roomId, audioEnabled = true, videoEnabled = true, initialTool = "notes" }, callback) => {
             try {
@@ -88,6 +91,8 @@ export function setupSocketIO(io) {
                     return;
                 }
 
+                if (currentRoomId || joining) return;
+                joining = true;
                 // Verify meeting from DB
                 const meetings = await sql`
                     SELECT m.*, u.id as host_user_id, u.name as host_name 
@@ -107,8 +112,7 @@ export function setupSocketIO(io) {
                     return;
                 }
 
-                currentRoomId = roomId;
-                currentMeetingId = meeting.id;
+
 
                 // Determine verified user role
                 const isHost = meeting.host_id.toString() === socket.user.id.toString();
@@ -139,8 +143,7 @@ export function setupSocketIO(io) {
                     }
                 }
 
-                currentUserRole = role;
-                socket.userRole = role;
+
 
                 // Participant record using server-verified user identity
                 const participant = {
@@ -176,17 +179,22 @@ export function setupSocketIO(io) {
                     return;
                 }
 
-                socket.join(roomId);
-
-                // Add to room state
-                const existingUsers = Array.from(roomParticipants.values());
-                roomParticipants.set(socket.id, participant);
-
                 // Register participant in meeting_participants
                 await sql`
                     INSERT INTO meeting_participants (meeting_id, user_id, name, joined_at)
                     VALUES (${meeting.id}, ${socket.user.id}, ${participant.userName}, NOW())
                 `;
+
+                if (!socket.connected || rooms.get(roomId) !== roomParticipants) return;
+                if (roomParticipants.size >= maxParticipants) return socket.emit("meeting-ended", {message: "Room is full"});
+                await socket.join(roomId);
+                if (!socket.connected) return;
+                currentRoomId = roomId;
+                currentMeetingId = meeting.id;
+                currentUserRole = role;
+                socket.userRole = role;
+                const existingUsers = Array.from(roomParticipants.values());
+                roomParticipants.set(socket.id, participant);
 
                 // Send self joined confirmation with role and existing participants
                 socket.emit("room-joined", {
@@ -220,14 +228,14 @@ export function setupSocketIO(io) {
                 console.error("[Socket] Error joining room:", err);
                 socket.emit("meeting-ended", { message: "Failed to join room." });
                 if (typeof callback === "function") callback({ status: "error", message: "Failed to join room" });
-            }
+            } finally { joining = false; }
         });
 
         // 2. Collaborative Workspace: Request Document Snapshot & Update Diff
         socket.on("workspace:get-doc", async ({ roomId, docType = "notes", stateVector = null }, callback) => {
             const startReq = Date.now();
             try {
-                if (!roomId || !currentMeetingId) return;
+                if (!joined(roomId) || !validDoc(docType)) return callback?.({status:"error", code:"NOT_JOINED"});
 
                 const doc = await getOrLoadDoc(currentMeetingId, docType);
                 let updateUint8;
@@ -266,7 +274,7 @@ export function setupSocketIO(io) {
         socket.on("workspace:update", async ({ roomId, docType = "notes", opId, update, schemaVersion = "1.0" }, ack) => {
             const startUpdate = Date.now();
             try {
-                if (!roomId || !update || !currentMeetingId) return;
+                if (!joined(roomId) || !validDoc(docType) || !update) return ack?.({status:"error", code:"NOT_JOINED"});
 
                 // Authorization check: Viewers cannot modify documents!
                 if (currentUserRole === "viewer") {
@@ -340,7 +348,7 @@ export function setupSocketIO(io) {
 
         // 4. Collaborative Presence: Live Cursors, Selection & Tool Switch (Ephemeral)
         socket.on("workspace:presence", ({ roomId, docType, cursor, selection, activeTool, isTyping }) => {
-            if (!roomId || !currentRoomId) return;
+            if (!joined(roomId)) return;
 
             // Broadcast ephemeral presence without persisting
             socket.to(roomId).emit("workspace:presence", {
@@ -358,6 +366,7 @@ export function setupSocketIO(io) {
 
         // 5. WebRTC Signaling: Offer
         socket.on("offer", ({ targetSocketId, callerSocketId, sdp }) => {
+            if (!rooms.get(currentRoomId)?.has(targetSocketId)) return;
             io.to(targetSocketId).emit("offer", {
                 callerSocketId: socket.id,
                 sdp,
@@ -372,6 +381,7 @@ export function setupSocketIO(io) {
         // 6. WebRTC Signaling: Answer
         socket.on("answer", ({ targetSocketId, responderSocketId, sdp }) => {
             metrics.webrtcConnectionsEstablished++;
+            if (!rooms.get(currentRoomId)?.has(targetSocketId)) return;
             io.to(targetSocketId).emit("answer", {
                 responderSocketId: socket.id,
                 sdp
@@ -380,6 +390,7 @@ export function setupSocketIO(io) {
 
         // 7. WebRTC Signaling: ICE Candidate
         socket.on("ice-candidate", ({ targetSocketId, candidate }) => {
+            if (!rooms.get(currentRoomId)?.has(targetSocketId)) return;
             io.to(targetSocketId).emit("ice-candidate", {
                 senderSocketId: socket.id,
                 candidate
@@ -388,6 +399,7 @@ export function setupSocketIO(io) {
 
         // 8. Media toggles
         socket.on("toggle-audio", ({ roomId, audioEnabled }) => {
+            if (!joined(roomId)) return;
             if (rooms.has(roomId) && rooms.get(roomId).has(socket.id)) {
                 rooms.get(roomId).get(socket.id).audioEnabled = audioEnabled;
             }
@@ -398,6 +410,7 @@ export function setupSocketIO(io) {
         });
 
         socket.on("toggle-video", ({ roomId, videoEnabled }) => {
+            if (!joined(roomId)) return;
             if (rooms.has(roomId) && rooms.get(roomId).has(socket.id)) {
                 rooms.get(roomId).get(socket.id).videoEnabled = videoEnabled;
             }
@@ -409,6 +422,7 @@ export function setupSocketIO(io) {
 
         // 9. Chat message event: Authoritative sender identity & DB persistence
         socket.on("send-message", async ({ roomId, message }) => {
+            if (!joined(roomId)) return;
             try {
                 if (!roomId || !message?.text) return;
 
@@ -449,6 +463,17 @@ export function setupSocketIO(io) {
             } catch (err) {
                 console.error("[Socket] Error saving chat message:", err);
             }
+        });
+
+        socket.on("caption", async ({roomId,text}, ack) => {
+            if (!joined(roomId) || typeof text !== "string" || !text.trim() || !checkRateLimit("message", 5, 2000)) return ack?.(false);
+            try {
+                const [line] = await sql`INSERT INTO meeting_captions(meeting_id,speaker,text)
+                SELECT id,${socket.user.name},${text.trim().slice(0,1500)} FROM meetings WHERE id=${currentMeetingId} AND status <> 'ended'
+                RETURNING speaker,text,at`;
+                if (line) io.to(roomId).emit("caption",line);
+                ack?.(!!line);
+            } catch { ack?.(false); }
         });
 
         // 10. End meeting for all participants (Verified Host Only)

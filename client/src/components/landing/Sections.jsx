@@ -199,7 +199,7 @@ const TOUR = [
     id: 'meeting',
     title: 'Video room',
     tag: 'PEER-TO-PEER WEBRTC',
-    desc: 'Crystal-clear video mesh streaming directly between participants with zero media servers in the middle and automatic audio-only fallback.',
+    desc: 'Join directly from your browser, share your screen and switch between the call and your shared workspace.',
     badge: 'HD Mesh Video',
     Icon: Video,
   },

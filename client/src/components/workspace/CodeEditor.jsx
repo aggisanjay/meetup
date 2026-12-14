@@ -1,3 +1,4 @@
+import {runSnippet} from "./runSnippet";
 import React, { useState, useEffect, useRef } from "react";
 import {
     PlayIcon,
@@ -119,44 +120,11 @@ const CodeEditor = ({ ydoc, canEdit = true, onPresenceUpdate, remotePresences })
         setTimeout(() => setCopied(false), 2000);
     };
 
-    // Run Code in safe sandbox
-    const runCode = () => {
+    const runCode = async () => {
         setIsConsoleOpen(true);
-        const logs = [];
-
-        if (language !== "javascript") {
-            setOutput([
-                { type: "info", text: `[Interpreter] Direct client-side execution is enabled for JavaScript. Code syntax verified for ${language.toUpperCase()}.` }
-            ]);
-            return;
-        }
-
-        const originalLog = console.log;
-        const originalError = console.error;
-
-        try {
-            console.log = (...args) => {
-                logs.push({ type: "log", text: args.map(a => typeof a === "object" ? JSON.stringify(a, null, 2) : String(a)).join(" ") });
-            };
-            console.error = (...args) => {
-                logs.push({ type: "error", text: args.map(a => typeof a === "object" ? JSON.stringify(a, null, 2) : String(a)).join(" ") });
-            };
-
-            // Evaluate in isolated scope
-            const runnable = new Function(code);
-            runnable();
-
-            if (logs.length === 0) {
-                logs.push({ type: "info", text: "Code executed successfully with no output returned." });
-            }
-            setOutput(logs);
-        } catch (err) {
-            logs.push({ type: "error", text: `Runtime Error: ${err.message}` });
-            setOutput(logs);
-        } finally {
-            console.log = originalLog;
-            console.error = originalError;
-        }
+        if (language !== "javascript") return setOutput([{type:"info",text:"Execution is available for JavaScript only."}]);
+        setOutput([{type:"info",text:"Running in a temporary worker…"}]);
+        setOutput(await runSnippet(code));
     };
 
     // Generate line numbers

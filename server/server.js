@@ -22,7 +22,7 @@ app.use(cookieParser());
 
 app.use("/api/clerk", express.raw({ type: "application/json" }), handleClerkWebhook);
 app.use(express.json({ limit: "5mb" }));
-app.use(clerkMiddleware());
+if (process.env.NODE_ENV !== "test") app.use(clerkMiddleware());
 
 app.get("/", (_req, res) => res.send("API is Live!"));
 app.use("/api/meetings", meetingRouter);

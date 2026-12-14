@@ -1,6 +1,7 @@
 import { ArrowLeftIcon } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
+import Recap from "../components/Recap";
 import EmptySessions from '../components/sessions/EmptySessions'
 import SessionCard from '../components/sessions/SessionCard'
 import SessionDetailModal from '../components/sessions/SessionDetailModal'
@@ -64,6 +65,7 @@ const Sessions = () => {
         <p className='text-sm text-muted mt-1'>Review your past and active meeting history, participant logs, and chat transcripts.</p>
       </div>
 
+       <Recap room={new URLSearchParams(window.location.search).get("room")} onOpen={openSessionDetails} />
        {/* Sessions Grid / Empty State */}
     {
       sessions.length === 0 ?(
@@ -74,7 +76,7 @@ const Sessions = () => {
             <SessionCard 
             key={session.id}
             session={session}
-            onOpenDetails={openSessionDetails}
+            onOpenDetails={()=>openSessionDetails(session.meetingId)}
             onRejoin={(meetingId)=>navigate(`/meeting/${meetingId}`)}/>
           ))}
         </div>
